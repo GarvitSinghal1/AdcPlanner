@@ -26,13 +26,45 @@ document.addEventListener('DOMContentLoaded', () => {
     let calendarDate = new Date();
     let completionChart = null;
     let typeChart = null;
+    let selectMode = false;
+    let selectedTaskIds = new Set();
     
-    // --- Constants for GitHub ---
-    const GITHUB_TOKEN = 'PASTE_YOUR_NEW_GITHUB_TOKEN_HERE'; 
-    const GITHUB_USERNAME = 'GarvitSinghal1';
-    const GITHUB_REPO = 'adcplannerDATA';
-    const FILE_PATH = 'data/tasks.json';
-    const API_URL = `https://api.github.com/repos/${GITHUB_USERNAME}/${GITHUB_REPO}/contents/${FILE_PATH}`;
+    // --- GitHub Config Helpers (token stored only in localStorage) ---
+    const getGitHubConfig = () => {
+        const github = settings.github || {};
+        const token = localStorage.getItem('githubToken') || '';
+        return {
+            enabled: Boolean(github.enabled),
+            username: github.username || 'GarvitSinghal1',
+            repo: github.repo || 'adcplannerDATA',
+            filepath: github.filepath || 'data/tasks.json',
+            token
+        };
+    };
+
+    const getGitHubApiUrl = (cfg) => `https://api.github.com/repos/${cfg.username}/${cfg.repo}/contents/${cfg.filepath}`;
+
+    const persistLocally = () => {
+        try {
+            const serializableSettings = JSON.parse(JSON.stringify(settings));
+            // Ensure token is never persisted with settings
+            if (serializableSettings.github) {
+                delete serializableSettings.github.token;
+            }
+            localStorage.setItem('plannerData', JSON.stringify({ tasks, settings: serializableSettings }));
+        } catch (e) {
+            console.error('Failed to persist to localStorage', e);
+        }
+    };
+
+    const computeDaysLeft = (dateStr) => {
+        const due = parseDate(dateStr);
+        if (!due) return null;
+        const today = new Date();
+        today.setHours(0,0,0,0);
+        const diff = Math.ceil((due.setHours(0,0,0,0) - today.getTime()) / (1000*60*60*24));
+        return diff;
+    };
 
     // --- Color Mappings ---
     const typeColorClasses = {
@@ -88,18 +120,24 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const saveTasksToGithub = async () => {
-        // Fallback to localStorage if no token is provided.
-        if (!GITHUB_TOKEN) {
-            showNotification("GitHub token not provided. Cannot save tasks.", true);
+        // Always persist locally first as a backup
+        persistLocally();
+
+        const cfg = getGitHubConfig();
+        if (!cfg.enabled) {
+            showNotification('GitHub sync is disabled. Saved locally.', false);
+            return;
+        }
+        if (!cfg.token) {
+            showNotification('GitHub token not set in Settings. Saved locally.', true);
             return;
         }
 
         try {
             let sha;
-            // Before writing, we must get the latest SHA of the file
             try {
-                const response = await fetch(API_URL, {
-                    headers: { 'Authorization': `token ${GITHUB_TOKEN}` }
+                const response = await fetch(getGitHubApiUrl(cfg), {
+                    headers: { 'Authorization': `token ${cfg.token}` }
                 });
                 if (response.ok) {
                     const data = await response.json();
@@ -108,39 +146,31 @@ document.addEventListener('DOMContentLoaded', () => {
                     throw new Error(`Could not fetch file from GitHub. Status: ${response.status}`);
                 }
             } catch (error) {
-                console.error("Error checking for existing file on GitHub:", error);
-                // We can continue, as 'sha' will be undefined, resulting in a file creation.
+                console.error('Error checking for existing file on GitHub:', error);
             }
 
-            const contentToSave = JSON.stringify({ settings, tasks }, null, 2);
-            // Base64 encode the file content
+            const serializableSettings = JSON.parse(JSON.stringify(settings));
+            if (serializableSettings.github) delete serializableSettings.github.token;
+            const contentToSave = JSON.stringify({ settings: serializableSettings, tasks }, null, 2);
             const encodedContent = btoa(unescape(encodeURIComponent(contentToSave)));
 
-            const payload = {
-                message: `chore: update tasks from planner app`,
-                content: encodedContent,
-                sha: sha // Include SHA if updating, otherwise it's a create
-            };
-
-            const response = await fetch(API_URL, {
+            const payload = { message: 'chore: update tasks from planner app', content: encodedContent, sha };
+            const putResponse = await fetch(getGitHubApiUrl(cfg), {
                 method: 'PUT',
                 headers: {
-                    'Authorization': `token ${GITHUB_TOKEN}`,
+                    'Authorization': `token ${cfg.token}`,
                     'Accept': 'application/vnd.github.v3+json',
                 },
                 body: JSON.stringify(payload)
             });
-
-            if (!response.ok) {
-                const errorData = await response.json();
+            if (!putResponse.ok) {
+                const errorData = await putResponse.json();
                 throw new Error(`GitHub API Error: ${errorData.message}`);
             }
-            console.log("Tasks saved to GitHub successfully.");
-            showNotification("Tasks saved to GitHub successfully!", false);
-
+            showNotification('Synced with GitHub successfully.', false);
         } catch (error) {
-            console.error("Error saving tasks to GitHub:", error);
-            showNotification(`Error: Could not save tasks to GitHub. Check token permissions.`, true);
+            console.error('Error saving tasks to GitHub:', error);
+            showNotification('Could not sync to GitHub. Changes saved locally.', true);
         }
     };
 
@@ -153,51 +183,56 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const loadTasks = async () => {
         try {
-            const headers = { 'Accept': 'application/vnd.github.v3+json' };
-            if (GITHUB_TOKEN) {
-                headers['Authorization'] = `token ${GITHUB_TOKEN}`;
+            const cfg = getGitHubConfig();
+            let loaded = false;
+
+            if (cfg.enabled && cfg.token) {
+                try {
+                    const headers = { 'Accept': 'application/vnd.github.v3+json', 'Authorization': `token ${cfg.token}` };
+                    const response = await fetch(getGitHubApiUrl(cfg), { headers });
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (data.content) {
+                            const content = decodeURIComponent(escape(atob(data.content)));
+                            const parsedData = JSON.parse(content);
+                            tasks = parsedData.tasks || [];
+                            settings = parsedData.settings || { suggestionStrategy: 'hardFirst' };
+                            loaded = true;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('GitHub load failed, will try local backup.', e);
+                }
             }
 
-            const response = await fetch(API_URL, { headers });
-            
-            if (!response.ok) {
-                if (response.status === 404) {
-                    console.log('tasks.json not found on GitHub. Trying to load from localStorage or local file.');
-                    tasks = [];
-                    settings = { suggestionStrategy: 'hardFirst' };
-                } else {
-                     throw new Error(`Failed to load from GitHub. Status: ${response.status}`);
-                }
-            } else {
-                const data = await response.json();
-                if (data.content) {
-                    const content = decodeURIComponent(escape(atob(data.content)));
+            if (!loaded) {
+                // Try local backup
+                const local = localStorage.getItem('plannerData');
+                if (local) {
                     try {
-                        const parsedData = JSON.parse(content);
-                        tasks = parsedData.tasks || [];
-                        settings = parsedData.settings || { suggestionStrategy: 'hardFirst' };
-                    } catch (e) {
-                        console.error("Failed to parse data from GitHub, file may be corrupted.", e);
-                        tasks = []; // Start fresh if parsing fails
-                        settings = { suggestionStrategy: 'hardFirst' };
-                    }
-                } else {
-                    // The file on GitHub exists but is empty.
-                    tasks = [];
+                        const parsed = JSON.parse(local);
+                        tasks = parsed.tasks || [];
+                        settings = parsed.settings || { suggestionStrategy: 'hardFirst' };
+                        loaded = true;
+                    } catch {}
                 }
-                // Clear any local backup if GitHub load is successful
-                localStorage.removeItem('tasks');
             }
-            
-            if (updateDynamicPriorities()) {
-                await saveTasksToGithub();
+
+            if (!loaded) {
+                tasks = [];
+                settings = { suggestionStrategy: 'hardFirst' };
             }
-            if (processRecurringTasks()) {
-                await saveTasksToGithub();
-            }
+
+            // Normalize settings shape
+            settings.github = settings.github || { enabled: false, username: 'GarvitSinghal1', repo: 'adcplannerDATA', filepath: 'data/tasks.json' };
+
+            let changed = false;
+            if (updateDynamicPriorities()) changed = true;
+            if (processRecurringTasks()) changed = true;
+            if (changed) await saveTasksToGithub();
             applyFiltersAndRender();
         } catch (error) {
-            console.error("Error loading tasks:", error);
+            console.error('Error loading tasks:', error);
             taskGrid.innerHTML = `<p class="text-red-500 col-span-full">Could not load tasks. Check console for details.</p>`;
         }
     };
@@ -229,12 +264,28 @@ document.addEventListener('DOMContentLoaded', () => {
             const completedSubtasks = subtasks.filter(st => st.completed).length;
             const progress = subtasks.length > 0 ? (completedSubtasks / subtasks.length) * 100 : 0;
 
+            const daysLeft = computeDaysLeft(task.dueDate);
+            let daysBadge = '';
+            if (daysLeft !== null) {
+                let badgeClass = 'bg-gray-200 text-gray-700';
+                let label = '';
+                if (daysLeft < 0) { badgeClass = 'bg-red-100 text-red-700'; label = `${Math.abs(daysLeft)}d overdue`; }
+                else if (daysLeft === 0) { badgeClass = 'bg-yellow-100 text-yellow-800'; label = 'due today'; }
+                else if (daysLeft <= 2) { badgeClass = 'bg-orange-100 text-orange-800'; label = `${daysLeft}d left`; }
+                else { badgeClass = 'bg-green-100 text-green-800'; label = `${daysLeft}d left`; }
+                daysBadge = `<span class="ml-2 text-xs px-2 py-0.5 rounded-full ${badgeClass}">${label}</span>`;
+            }
+
+            const selectCheckbox = selectMode ? `<input type="checkbox" class="select-checkbox h-4 w-4 mr-2" ${selectedTaskIds.has(task.id) ? 'checked' : ''}>` : '';
+
             taskCard.innerHTML = `
                 <div>
                     <div class="flex justify-between items-start">
-                        <h3 class="font-bold text-lg mb-2 text-gray-900 dark:text-white">
+                        <h3 class="font-bold text-lg mb-2 text-gray-900 dark:text-white flex items-center">
+                            ${selectCheckbox}
                             ${task.recurring && task.recurring.frequency !== 'none' ? '<i class="fas fa-sync-alt text-blue-500 mr-2" title="Recurring Task"></i>' : ''}
-                            ${task.title}
+                            <span>${task.title}</span>
+                            ${daysBadge}
                         </h3>
                         <div class="priority-dot w-3 h-3 rounded-full priority-${task.priority}"></div>
                     </div>
@@ -275,18 +326,35 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sortable) {
             sortable.destroy();
         }
-        if (currentView === 'month') return; // Do not enable sorting on calendar view
+        if (currentView === 'month' || selectMode) return; // Do not enable sorting on calendar or select mode
 
         sortable = new Sortable(taskGrid, {
             animation: 150,
             ghostClass: 'bg-blue-100',
             onEnd: async (evt) => {
-                const movedTask = tasks.splice(evt.oldIndex, 1)[0];
-                tasks.splice(evt.newIndex, 0, movedTask);
-                
-                // When sorting occurs, we want to save the new order immediately.
+                // Reorder only within the visible subset to be stable across filters
+                const newOrderIds = Array.from(taskGrid.children).map(el => el.dataset.id);
+                const movedId = evt.item.dataset.id;
+                // Reconstruct old order by reversing the move
+                const oldOrderIds = [...newOrderIds];
+                oldOrderIds.splice(evt.newIndex, 1);
+                oldOrderIds.splice(evt.oldIndex, 0, movedId);
+
+                const subsetSet = new Set(oldOrderIds);
+                const idToTask = new Map(tasks.map(t => [t.id, t]));
+                const reorderedSubset = newOrderIds.map(id => idToTask.get(id)).filter(Boolean);
+
+                const rebuilt = [];
+                let subsetIdx = 0;
+                for (const t of tasks) {
+                    if (subsetSet.has(t.id)) {
+                        rebuilt.push(reorderedSubset[subsetIdx++]);
+                    } else {
+                        rebuilt.push(t);
+                    }
+                }
+                tasks = rebuilt;
                 await saveTasksToGithub();
-                // No need to re-render, Sortable handles the DOM change.
             }
         });
     };
@@ -344,7 +412,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         if (!taskData.title || !taskData.dueDate) {
-            alert("Title and Due Date are required.");
+            showNotification('Title and Due Date are required.', true);
             return;
         }
 
@@ -679,6 +747,16 @@ document.addEventListener('DOMContentLoaded', () => {
             completeTask(taskId);
         }
     });
+
+    // Selection checkbox changes
+    taskGrid.addEventListener('change', (e) => {
+        if (e.target.classList && e.target.classList.contains('select-checkbox')) {
+            const card = e.target.closest('.task-card');
+            if (!card) return;
+            const id = card.dataset.id;
+            if (e.target.checked) selectedTaskIds.add(id); else selectedTaskIds.delete(id);
+        }
+    });
     
     // --- Filter Event Listeners ---
     document.querySelectorAll('.type-filter').forEach(btn => {
@@ -726,6 +804,181 @@ document.addEventListener('DOMContentLoaded', () => {
             switchView(view);
         });
     });
+
+    // --- Quick Add ---
+    const quickAddBtn = document.getElementById('quick-add-btn');
+    if (quickAddBtn) {
+        quickAddBtn.addEventListener('click', async () => {
+            const titleEl = document.getElementById('quick-title');
+            const typeEl = document.getElementById('quick-type');
+            const dueEl = document.getElementById('quick-due');
+            const title = (titleEl.value || '').trim();
+            const type = typeEl.value;
+            const due = dueEl.value;
+            if (!title || !due) {
+                showNotification('Please provide a title and due date.', true);
+                return;
+            }
+            const newTask = {
+                id: `task-${Date.now()}`,
+                title,
+                type,
+                priority: 'medium',
+                dueDate: due,
+                notes: '',
+                subject: '',
+                dynamicPriority: false,
+                difficulty: 'medium',
+                subtasks: [],
+                recurring: { frequency: 'none' }
+            };
+            tasks.push(newTask);
+            if (updateDynamicPriorities()) {}
+            await saveTasksToGithub();
+            applyFiltersAndRender();
+            titleEl.value = '';
+            dueEl.value = '';
+            showNotification('Task added.', false);
+        });
+    }
+
+    // --- Bulk Select & Actions ---
+    const bulkToggle = document.getElementById('bulk-select-toggle');
+    const bulkBar = document.getElementById('bulk-actions-bar');
+    const bulkCancel = document.getElementById('bulk-cancel-btn');
+    const bulkDelete = document.getElementById('bulk-delete-btn');
+    const bulkComplete = document.getElementById('bulk-complete-btn');
+
+    const exitSelectMode = () => {
+        selectMode = false;
+        selectedTaskIds.clear();
+        if (bulkBar) bulkBar.classList.add('hidden');
+        applyFiltersAndRender();
+    };
+
+    if (bulkToggle) {
+        bulkToggle.classList.remove('hidden');
+        bulkToggle.addEventListener('click', () => {
+            selectMode = !selectMode;
+            selectedTaskIds.clear();
+            if (bulkBar) bulkBar.classList.toggle('hidden', !selectMode);
+            applyFiltersAndRender();
+        });
+    }
+    if (bulkCancel) bulkCancel.addEventListener('click', exitSelectMode);
+    if (bulkDelete) bulkDelete.addEventListener('click', async () => {
+        if (selectedTaskIds.size === 0) return;
+        if (!confirm(`Delete ${selectedTaskIds.size} selected task(s)?`)) return;
+        tasks = tasks.filter(t => !selectedTaskIds.has(t.id));
+        await saveTasksToGithub();
+        exitSelectMode();
+        showNotification('Selected tasks deleted.', false);
+    });
+
+    const completeTasksBulk = () => {
+        let any = false;
+        const nowIso = new Date().toISOString();
+        const additions = [];
+        for (const t of tasks) {
+            if (!selectedTaskIds.has(t.id) || t.completed) continue;
+            t.completed = true;
+            t.completedAt = nowIso;
+            any = true;
+            if (t.recurring && t.recurring.frequency !== 'none') {
+                const newDueDate = getNextDueDate(new Date(t.dueDate), t.recurring.frequency);
+                additions.push({
+                    ...t,
+                    id: `task-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+                    dueDate: newDueDate.toISOString().split('T')[0],
+                    completed: false,
+                    completedAt: null,
+                    subtasks: (t.subtasks || []).map(st => ({ ...st, completed: false }))
+                });
+            }
+        }
+        if (additions.length) tasks.push(...additions);
+        return any;
+    };
+
+    if (bulkComplete) bulkComplete.addEventListener('click', async () => {
+        if (selectedTaskIds.size === 0) return;
+        const changed = completeTasksBulk();
+        if (changed) {
+            await saveTasksToGithub();
+            applyFiltersAndRender();
+            showNotification('Selected tasks marked as complete.', false);
+        }
+        exitSelectMode();
+    });
+
+    // --- Import / Export ---
+    const exportBtn = document.getElementById('export-json-btn');
+    const importBtn = document.getElementById('import-json-btn');
+    const importInput = document.getElementById('import-file-input');
+
+    const getExportData = () => {
+        const serializableSettings = JSON.parse(JSON.stringify(settings));
+        if (serializableSettings.github) delete serializableSettings.github.token;
+        return { tasks, settings: serializableSettings };
+    };
+
+    if (exportBtn) {
+        exportBtn.classList.remove('hidden');
+        exportBtn.addEventListener('click', () => {
+            const data = getExportData();
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const d = new Date();
+            const dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+            a.href = url;
+            a.download = `planner-export-${dateStr}.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            showNotification('Exported tasks to JSON.', false);
+        });
+    }
+    if (importBtn && importInput) {
+        importBtn.classList.remove('hidden');
+        importBtn.addEventListener('click', () => importInput.click());
+        importInput.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+                const text = await file.text();
+                const parsed = JSON.parse(text);
+                if (!parsed || !Array.isArray(parsed.tasks)) throw new Error('Invalid file: missing tasks');
+                tasks = parsed.tasks.map(t => ({
+                    id: t.id || `task-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+                    title: t.title,
+                    type: t.type || 'school',
+                    priority: t.priority || 'medium',
+                    dueDate: t.dueDate,
+                    notes: t.notes || '',
+                    subject: t.subject || '',
+                    dynamicPriority: Boolean(t.dynamicPriority),
+                    difficulty: t.difficulty || 'medium',
+                    subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
+                    recurring: t.recurring && t.recurring.frequency ? t.recurring : { frequency: 'none' },
+                    completed: Boolean(t.completed),
+                    completedAt: t.completedAt || null
+                }));
+                settings = parsed.settings || settings;
+                // Preserve local token
+                settings.github = settings.github || {};
+                await saveTasksToGithub();
+                applyFiltersAndRender();
+                showNotification('Imported tasks from JSON.', false);
+            } catch (err) {
+                console.error('Import failed:', err);
+                showNotification('Import failed. Invalid JSON.', true);
+            } finally {
+                e.target.value = '';
+            }
+        });
+    }
 
     // --- Suggestion Logic ---
     const suggestNextTask = () => {
@@ -801,6 +1054,18 @@ document.addEventListener('DOMContentLoaded', () => {
         const settingsModal = document.getElementById('settings-modal');
         // Populate current settings
         document.getElementById('suggestion-strategy').value = settings.suggestionStrategy;
+        // GitHub settings
+        const cfg = getGitHubConfig();
+        const syncEnabledEl = document.getElementById('github-sync-enabled');
+        const userEl = document.getElementById('github-username');
+        const repoEl = document.getElementById('github-repo');
+        const pathEl = document.getElementById('github-filepath');
+        const tokenEl = document.getElementById('github-token');
+        if (syncEnabledEl) syncEnabledEl.checked = cfg.enabled;
+        if (userEl) userEl.value = cfg.username;
+        if (repoEl) repoEl.value = cfg.repo;
+        if (pathEl) pathEl.value = cfg.filepath;
+        if (tokenEl) tokenEl.value = cfg.token;
         updateNotificationStatus();
         
         settingsModal.classList.remove('hidden');
@@ -816,8 +1081,23 @@ document.addEventListener('DOMContentLoaded', () => {
     
     const saveSettings = async () => {
         settings.suggestionStrategy = document.getElementById('suggestion-strategy').value;
+        // Save GitHub settings
+        const syncEnabledEl = document.getElementById('github-sync-enabled');
+        const userEl = document.getElementById('github-username');
+        const repoEl = document.getElementById('github-repo');
+        const pathEl = document.getElementById('github-filepath');
+        const tokenEl = document.getElementById('github-token');
+        settings.github = settings.github || {};
+        settings.github.enabled = syncEnabledEl ? syncEnabledEl.checked : false;
+        settings.github.username = userEl ? userEl.value.trim() : settings.github.username;
+        settings.github.repo = repoEl ? repoEl.value.trim() : settings.github.repo;
+        settings.github.filepath = pathEl ? pathEl.value.trim() : settings.github.filepath;
+        if (tokenEl && tokenEl.value.trim()) {
+            localStorage.setItem('githubToken', tokenEl.value.trim());
+        }
+        persistLocally();
         await saveTasksToGithub();
-        alert("Settings saved!");
+        showNotification('Settings saved.', false);
         closeSettingsModal();
     };
 
