@@ -36,6 +36,15 @@
                     <button id="pomodoro-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-2 sm:px-4 rounded-full shadow-lg transition-transform transform hover:scale-105">
                         <i class="fas fa-clock sm:mr-2"></i><span class="hidden sm:inline"> Pomodoro</span>
                     </button>
+                    <button id="bulk-select-toggle" class="ml-2 bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-2 sm:px-4 rounded-full shadow-lg transition-transform transform hover:scale-105 hidden sm:inline-flex items-center">
+                        <i class="fas fa-check-double sm:mr-2"></i><span class="hidden sm:inline"> Select</span>
+                    </button>
+                    <button id="export-json-btn" class="ml-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-2 px-2 sm:px-4 rounded-full shadow-lg transition-transform transform hover:scale-105 hidden sm:inline-flex items-center">
+                        <i class="fas fa-download sm:mr-2"></i><span class="hidden sm:inline"> Export</span>
+                    </button>
+                    <button id="import-json-btn" class="ml-2 bg-amber-500 hover:bg-amber-600 text-white font-bold py-2 px-2 sm:px-4 rounded-full shadow-lg transition-transform transform hover:scale-105 hidden sm:inline-flex items-center">
+                        <i class="fas fa-upload sm:mr-2"></i><span class="hidden sm:inline"> Import</span>
+                    </button>
                 </div>
             </div>
         </div>
@@ -115,6 +124,41 @@
                     <button id="view-month" class="view-btn px-3 py-1 sm:px-4 sm:py-2 rounded-full text-sm sm:text-base">Month</button>
                     <button id="view-history" class="view-btn px-3 py-1 sm:px-4 sm:py-2 rounded-full text-sm sm:text-base">History</button>
                     <button id="view-dashboard" class="view-btn px-3 py-1 sm:px-4 sm:py-2 rounded-full text-sm sm:text-base">Dashboard</button>
+                </div>
+            </div>
+
+            <!-- Bulk actions bar (visible in select mode) -->
+            <div id="bulk-actions-bar" class="hidden bg-white dark:bg-gray-800 rounded-lg shadow-md p-3 mb-4 flex flex-wrap gap-2 items-center justify-between">
+                <div class="text-sm font-medium">Bulk actions</div>
+                <div class="flex gap-2">
+                    <button id="bulk-complete-btn" class="bg-green-500 hover:bg-green-600 text-white px-3 py-1 rounded-full text-sm"><i class="fas fa-check mr-1"></i>Complete Selected</button>
+                    <button id="bulk-delete-btn" class="bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded-full text-sm"><i class="fas fa-trash mr-1"></i>Delete Selected</button>
+                    <button id="bulk-cancel-btn" class="bg-gray-300 hover:bg-gray-400 text-gray-800 px-3 py-1 rounded-full text-sm"><i class="fas fa-times mr-1"></i>Cancel</button>
+                </div>
+            </div>
+
+            <!-- Quick Add Bar -->
+            <div id="quick-add-section" class="bg-white dark:bg-gray-800 rounded-lg shadow-md p-4 mb-6">
+                <div class="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+                    <div class="md:col-span-2">
+                        <label class="block text-xs font-medium mb-1">Title</label>
+                        <input id="quick-title" type="text" placeholder="e.g., Solve chapter 5 problems" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">Type</label>
+                        <select id="quick-type" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none">
+                            <option value="school">School</option>
+                            <option value="coaching">Coaching</option>
+                            <option value="self-study">Self-study</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">Due Date</label>
+                        <input id="quick-due" type="date" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <button id="quick-add-btn" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg"><i class="fas fa-plus mr-2"></i>Add</button>
+                    </div>
                 </div>
             </div>
 
@@ -259,6 +303,32 @@
             <h2 class="text-2xl font-bold mb-6">Settings</h2>
             <div class="space-y-6">
                 <div>
+                    <label class="block text-sm font-medium mb-2">GitHub Sync</label>
+                    <div class="flex items-center gap-2 mb-3">
+                        <input type="checkbox" id="github-sync-enabled" class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                        <span class="text-sm">Enable sync with GitHub</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium mb-1">GitHub Username</label>
+                            <input type="text" id="github-username" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none" placeholder="your-username">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium mb-1">Repository</label>
+                            <input type="text" id="github-repo" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none" placeholder="data-repo">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-medium mb-1">File Path</label>
+                            <input type="text" id="github-filepath" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none" placeholder="data/tasks.json" value="data/tasks.json">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-medium mb-1">Personal Access Token</label>
+                            <input type="password" id="github-token" class="w-full p-2 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none" placeholder="ghp_...">
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Stored only on this device. Not uploaded to GitHub.</p>
+                        </div>
+                    </div>
+                </div>
+                <div>
                     <label class="block text-sm font-medium mb-2">Task Suggestion Strategy</label>
                     <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">Choose whether the "Suggest Task" button should prioritize harder tasks or easier ones.</p>
                     <select id="suggestion-strategy" class="w-full p-3 bg-gray-100 dark:bg-gray-700 rounded-lg border-2 border-transparent focus:border-blue-500 focus:outline-none">
@@ -286,6 +356,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.14.0/Sortable.min.js"></script>
 
     <!-- App Scripts -->
+    <input type="file" id="import-file-input" accept="application/json" class="hidden">
     <script src="script.js"></script>
 </body>
 </html> 
